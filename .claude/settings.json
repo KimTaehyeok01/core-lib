@@ -41,7 +41,9 @@
       "Bash(git worktree remove*)",
       "Bash(gh pr *)",
       "Edit(modules/**)",
-      "Edit(example/**)"
+      "Edit(example/**)",
+      "Bash(rm -r *core-dev-harness/artifacts/*)",
+      "Bash(mkdir -p *core-dev-harness/artifacts/*)"
     ],
     "deny": [
       "Read(.env*)",
@@ -116,7 +118,8 @@
   "env": {
     "ENABLE_PROMPT_CACHING_1H": "true",
     "FORCE_PROMPT_CACHING_5M": "false",
-    "CLAUDE_CODE_ENABLE_AWAY_SUMMARY": "true"
+    "CLAUDE_CODE_ENABLE_AWAY_SUMMARY": "true",
+    "CORE_DEV_HARNESS_SETTINGS_STAMP": "8a80295de0"
   },
   "skipDangerousModePermissionPrompt": false
 }
