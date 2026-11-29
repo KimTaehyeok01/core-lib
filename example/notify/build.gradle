@@ -1,0 +1,8 @@
+// example-notify: notify 모듈(NotifyUtils, 500 자동 알림)로 Slack/Discord 웹훅 발송 예제 - http://127.0.0.1:8121 (기본은 앱 안의 가짜 웹훅)
+
+dependencies {
+    implementation project(':modules:notify')
+    implementation project(':modules:common')
+
+    testImplementation testFixtures(project(':modules:webclient'))
+}

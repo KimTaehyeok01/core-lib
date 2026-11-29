@@ -4,17 +4,24 @@ import com.corelib.common.error.CommonErrorCode;
 import com.corelib.common.error.ErrorCode;
 import com.corelib.common.response.ApiResponse;
 import com.corelib.lang.StringUtils;
+import jakarta.servlet.http.HttpServletRequest;
+import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.TypeMismatchException;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.multipart.MultipartException;
 
 @RestControllerAdvice
@@ -28,6 +35,19 @@ public class CoreExceptionHandler {
 	/** 로그 줄을 끊거나 위조할 수 있는 제어문자 (C0·C1·줄/문단 구분자) */
 	private static final Pattern CONTROL_CHARS = Pattern.compile("[\\p{Cc}\\u2028\\u2029]");
 
+	private final ObjectProvider<ServerErrorListener> serverErrorListeners;
+
+	/** ServerErrorListener 통지 없음 */
+	public CoreExceptionHandler() {
+		this.serverErrorListeners = null;
+	}
+
+	/** 5xx 마다 등록된 ServerErrorListener 를 순서대로 호출 (리스너 예외는 WARN 후 무시) */
+	@Autowired
+	public CoreExceptionHandler(ObjectProvider<ServerErrorListener> serverErrorListeners) {
+		this.serverErrorListeners = serverErrorListeners;
+	}
+
 	/**
 	 * 의도된 예외 - 담긴 ErrorCode 의 코드/상태로 응답한다.
 	 * 4xx 는 상세 메시지(detail)를 그대로, 5xx 는 ErrorCode 기본 메시지(벤더 원문 포함)·detail 에 설정 키 등 내부 정보가 있을 수 있어
@@ -38,6 +58,7 @@ public class CoreExceptionHandler {
 		ErrorCode errorCode = e.getErrorCode();
 		if (errorCode.status() >= 500) {
 			log.error("CoreException - code={}, message={}, data={}", errorCode.code(), e.getMessage(), logData(e), e);
+			publishServerError(errorCode, e);
 			return ResponseEntity.status(errorCode.status())
 								  .body(ApiResponse.error(errorCode.code(), CommonErrorCode.INTERNAL_SERVER.message()));
 		}
@@ -61,8 +82,46 @@ public class CoreExceptionHandler {
 		}
 		ErrorCode errorCode = CommonErrorCode.INTERNAL_SERVER;
 		log.error("처리되지 않은 예외", e);
+		publishServerError(errorCode, e);
 		return ResponseEntity.status(errorCode.status())
 							  .body(ApiResponse.error(errorCode.code(), errorCode.message()));
+	}
+
+	private void publishServerError(ErrorCode errorCode, Throwable e) {
+		if (serverErrorListeners == null) {
+			return;
+		}
+		List<ServerErrorListener> listeners;
+		ServerError error;
+		try {
+			listeners = serverErrorListeners.orderedStream().toList();
+			if (listeners.isEmpty()) {
+				return;
+			}
+			String httpMethod = "-";
+			String pathPattern = "-";
+			if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes) {
+				HttpServletRequest request = attributes.getRequest();
+				httpMethod = request.getMethod();
+				// HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE - webmvc 의존 없이 문자열로 참조
+				Object pattern = request.getAttribute("org.springframework.web.servlet.HandlerMapping.bestMatchingPattern");
+				if (pattern != null) {
+					pathPattern = pattern.toString();
+				}
+			}
+			error = new ServerError(errorCode.code(), errorCode.status(), e, httpMethod, pathPattern, Instant.now());
+		} catch (Exception | LinkageError prepareFailure) {
+			log.warn("ServerErrorListener 조회 실패 - exception={}", prepareFailure.getClass().getSimpleName());
+			return;
+		}
+		for (ServerErrorListener listener : listeners) {
+			try {
+				listener.onServerError(error);
+			} catch (Exception | LinkageError listenerFailure) {
+				log.warn("ServerErrorListener 실패 - listener={}, exception={}",
+					listener.getClass().getName(), listenerFailure.getClass().getSimpleName());
+			}
+		}
 	}
 
 	/**

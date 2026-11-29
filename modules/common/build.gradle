@@ -10,6 +10,7 @@ dependencies {
     compileOnly 'org.slf4j:slf4j-api'
     compileOnly 'org.springframework.data:spring-data-commons'    // PageUtils — JPA·Mongo 앱이 이미 갖고 있다
     compileOnly 'jakarta.validation:jakarta.validation-api'    // ValidateUtils - 구현체는 소비 앱 starter-validation
+    compileOnly 'jakarta.servlet:jakarta.servlet-api'    // CoreExceptionHandler 가 ServerError 에 요청 메서드를 담을 때 - 서블릿 앱이 런타임에 보유
 
     testImplementation 'org.springframework.boot:spring-boot-starter-validation'
     testImplementation 'org.springframework.boot:spring-boot-test'

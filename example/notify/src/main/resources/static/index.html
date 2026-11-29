@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>알림 발송 예제</title>
+<style>
+	body { font-family: sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; }
+	label { display: block; margin-top: 12px; font-weight: bold; }
+	input, select, textarea { width: 100%; padding: 8px; box-sizing: border-box; }
+	textarea { height: 72px; }
+	button { margin-top: 12px; margin-right: 6px; padding: 10px 16px; }
+	.error { color: #c00; }
+	.ok { color: #070; }
+	.received { border-top: 1px solid #ddd; padding: 8px 0; }
+	.received pre { white-space: pre-wrap; word-break: break-all; margin: 4px 0 0; background: #f6f6f6; padding: 8px; }
+</style>
+</head>
+<body>
+<h1>알림 발송 예제</h1>
+<p>기본 웹훅은 이 앱의 가짜 웹훅(/fake-webhook/slack, /fake-webhook/discord)입니다. 실제 채널은 NOTIFY_SLACK_WEBHOOK_URL, NOTIFY_DISCORD_WEBHOOK_URL 환경변수로 바꿉니다.</p>
+
+<form id="sendForm">
+	<label for="channel">채널</label>
+	<select id="channel">
+		<option value="">기본 채널 (ops)</option>
+		<option value="ops">ops (Slack)</option>
+		<option value="dev">dev (Discord)</option>
+	</select>
+	<label for="level">레벨</label>
+	<select id="level">
+		<option>INFO</option>
+		<option>WARN</option>
+		<option>ERROR</option>
+	</select>
+	<label for="title">제목 (필수)</label>
+	<input id="title" value="배포 완료">
+	<label for="text">본문</label>
+	<textarea id="text">order-api v1.4.2 배포가 끝났습니다.</textarea>
+	<label for="fields">필드 (한 줄에 키=값)</label>
+	<textarea id="fields">버전=v1.4.2
+담당=@everyone</textarea>
+	<button type="button" data-path="/api/notify/send">send (실패 시 false)</button>
+	<button type="button" data-path="/api/notify/send-or-throw">sendOrThrow (실패 시 에러)</button>
+	<button type="button" data-path="/api/notify/send-async">sendAsync (기다리지 않음)</button>
+</form>
+
+<h2>500 자동 알림</h2>
+<p>처리되지 않은 예외를 일으킵니다. 응답은 C500 그대로이고, 기본 채널로 알림이 갑니다. 같은 에러는 1분 동안 다시 알리지 않습니다.</p>
+<button type="button" id="raiseError">500 일으키기</button>
+<p id="message"></p>
+
+<h2>가짜 웹훅 수신함 (최근 50건)</h2>
+<button type="button" id="refresh">새로고침</button>
+<div id="received"></div>
+
+<script>
+	const message = document.getElementById('message');
+
+	function show(text, isError) {
+		message.className = isError ? 'error' : 'ok';
+		message.textContent = text;
+	}
+
+	function fields() {
+		const result = {};
+		document.getElementById('fields').value.split('\n').forEach(line => {
+			const index = line.indexOf('=');
+			if (index > 0) {
+				result[line.substring(0, index).trim()] = line.substring(index + 1).trim();
+			}
+		});
+		return result;
+	}
+
+	async function postJson(url, data) {
+		return (await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)})).json();
+	}
+
+	document.querySelectorAll('#sendForm button').forEach(button => button.addEventListener('click', async () => {
+		const body = await postJson(button.dataset.path, {
+			channel: document.getElementById('channel').value,
+			level: document.getElementById('level').value,
+			title: document.getElementById('title').value,
+			text: document.getElementById('text').value,
+			fields: fields()
+		});
+		if (!body.success) {
+			show('[' + body.code + '] ' + body.message, true);
+		} else if (body.data.isSent === null) {
+			show('비동기로 요청했습니다. 수신함을 새로고침해 보세요.', false);
+		} else {
+			show(body.data.isSent ? '보냈습니다.' : '보내지 못했습니다 (서버 WARN 로그 확인).', !body.data.isSent);
+		}
+		setTimeout(refresh, 300);
+	}));
+
+	document.getElementById('raiseError').addEventListener('click', async () => {
+		const body = await postJson('/api/notify/error', {});
+		show('응답: [' + body.code + '] ' + body.message, true);
+		setTimeout(refresh, 300);
+	});
+
+	async function refresh() {
+		const body = await (await fetch('/api/notify/received')).json();
+		const list = document.getElementById('received');
+		list.replaceChildren();
+		body.data.forEach(item => {
+			const row = document.createElement('div');
+			row.className = 'received';
+			row.textContent = item.receivedAt + ' ' + item.type;
+			const pre = document.createElement('pre');
+			pre.textContent = item.body;
+			row.appendChild(pre);
+			list.appendChild(row);
+		});
+	}
+
+	document.getElementById('refresh').addEventListener('click', refresh);
+	refresh();
+</script>
+</body>
+</html>

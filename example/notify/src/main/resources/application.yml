@@ -1,0 +1,26 @@
+server:
+  port: 8121
+  address: 127.0.0.1        # 인증 없는 발송 API - 실제 웹훅 URL 을 넣어도 이 PC 밖에서는 못 부르게
+
+spring:
+  application:
+    name: example-notify    # 500 알림 본문의 "앱"
+  output:
+    ansi:
+      enabled: always       # IntelliJ 콘솔에서도 색 표시 (CORE 로고 노란색)
+
+# 웹훅 URL 기본값은 이 앱의 가짜 웹훅(/fake-webhook/*) - 시크릿 없이 실행된다
+# 실제 채널은 환경변수로: NOTIFY_SLACK_WEBHOOK_URL=https://hooks.slack.com/services/... NOTIFY_DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/...
+core:
+  notify:
+    default-channel: ops
+    channels:
+      ops:
+        type: SLACK
+        webhook-url: ${NOTIFY_SLACK_WEBHOOK_URL:http://127.0.0.1:8121/fake-webhook/slack}
+      dev:
+        type: DISCORD
+        webhook-url: ${NOTIFY_DISCORD_WEBHOOK_URL:http://127.0.0.1:8121/fake-webhook/discord}
+    error-alert:
+      enabled: true
+      suppress-window: 1m   # 예제라 짧게 (기본 5m)

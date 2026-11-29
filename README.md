@@ -37,6 +37,7 @@ core-lib/
     ├── swagger/     Swagger/OpenAPI 자동 설정
     ├── mail/        메일 발송
     ├── file/        파일 업로드/다운로드 (로컬 / S3)
+    ├── notify/      Slack/Discord 웹훅 운영 알림, 500 자동 알림(opt-in)
     ├── auth/        본인인증
     │   ├── nice/    NICE 통합인증
     │   ├── kcb/     KCB 휴대폰 본인확인 (OkCert3 팝업)
@@ -81,6 +82,7 @@ example/             모듈별 실행 예제 (modules/ 와 같은 모양, 배포
 | `example/excel` | 8116 | 회원 명단 다운로드·양식·일괄 등록·목록 페이지 | - |
 | `example/image` | 8117 | 프로필 사진 3종 규격 | - |
 | `example/redis` | 8118 | 쇼핑몰: 상품 캐시·선착순 쿠폰 분산 락·인기 검색어 ZSet | - (로컬 Redis) |
+| `example/notify` | 8121 | 발송 3종(send, sendOrThrow, sendAsync)·500 자동 알림·가짜 웹훅 수신함 | - (선택 `NOTIFY_SLACK_WEBHOOK_URL`, `NOTIFY_DISCORD_WEBHOOK_URL`) |
 
 각 예제 폴더의 `README.md` 에 흐름과 "소비 프로젝트에 옮길 것"이 있다.
 
@@ -114,6 +116,7 @@ example/             모듈별 실행 예제 (modules/ 와 같은 모양, 배포
 | [swagger](modules/swagger) | `swagger` | OpenAPI 자동 설정·공통 에러 응답 | - |
 | [mail](modules/mail) | `mail` | SMTP 메일 발송 | - |
 | [file](modules/file) | `file` | 로컬·S3 파일 저장 | - |
+| [notify](modules/notify) | `notify` | Slack/Discord 웹훅 알림, 500 자동 알림(opt-in) | - |
 | [auth/nice](modules/auth/nice) | `auth-nice` | NICE 통합인증 본인확인 | NICE |
 | [auth/kcb](modules/auth/kcb) | `auth-kcb` | KCB 휴대폰 본인확인 | KCB (jar·라이선스) |
 | [auth/otp](modules/auth/otp) | `auth-otp` | 2단계 인증 TOTP | - |

@@ -12,12 +12,12 @@
 ### 스캐폴드 구조
 ```
 modules/                     # 배포 라이브러리 (java-library + maven-publish)
-├── lang, common, crypto, swagger, file, mail, webclient, web, jwt, excel, image, redis, extractor, banword
+├── lang, common, crypto, swagger, file, mail, webclient, web, jwt, excel, image, redis, extractor, banword, notify
 ├── auth/{nice, kcb, otp}            # artifactId: auth-nice, auth-kcb, auth-otp
 └── payment/{toss, nice, kspay}      # artifactId: payment-toss, payment-nice, payment-kspay
 example/                     # modules/ 와 1:1 대응 실행 예제 (*ExampleApplication, bootJar 만)
 ├── lang(8101) common(8102) crypto(8103) webclient(8104) swagger(8105) mail(8106) file(8107)
-├── web(8113) jwt(8114) excel(8116) image(8117) redis(8118) extractor(8119) banword(8120)
+├── web(8113) jwt(8114) excel(8116) image(8117) redis(8118) extractor(8119) banword(8120) notify(8121)
 ├── auth/{nice(8108), kcb(8109), otp(8115)}
 └── payment/{toss(8110), nice(8111), kspay(8112)}
 ```
@@ -30,6 +30,7 @@ example/                     # modules/ 와 1:1 대응 실행 예제 (*ExampleAp
 - `core.mail.from` / `core.excel.max-rows` / `core.image.max-pixels`
 - `core.swagger.*` — title, description, version, error-responses.{enabled, codes, secured-codes}
 - `core.banword.max-text-length` — 입력 텍스트 최대 길이 (기본 10000, 허용 1~1000000)
+- `core.notify.*` - default-channel, channels.{name}.{type, webhook-url}, error-alert.{enabled, channel, suppress-window, max-per-minute, include-message}
 
 ### 공통 Config (AutoConfiguration)
 모듈별 `{Module}Initialize`(빈 등록) + `{Module}StartupReport`(기동 안내) 패턴.
@@ -43,6 +44,7 @@ example/                     # modules/ 와 1:1 대응 실행 예제 (*ExampleAp
 - redis: `RedisInitialize`, `RedisLockInitialize`, `RedisStartupReport` (접속은 표준 `spring.data.redis.*`)
 - banword: `BanWordInitialize`, `BanWordStartupReport`
 - extractor: `ExtractorInitialize`
+- notify: `NotifyInitialize`, `NotifyErrorAlertInitialize`, `NotifyStartupReport`
 - lang / crypto / webclient: 자동 구성 없음 (정적 유틸)
 
 ### 리소스 구조

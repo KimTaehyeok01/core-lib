@@ -1,0 +1,20 @@
+// notify: Slack/Discord Incoming Webhook 운영 알림 (발송은 NotifyUtils, 500 자동 알림은 core.notify.error-alert.enabled 로 opt-in)
+
+dependencies {
+    api project(':modules:common')
+    api project(':modules:webclient')
+
+    compileOnly 'org.springframework:spring-web'
+    compileOnly 'org.springframework.boot:spring-boot-autoconfigure'
+    compileOnly 'org.slf4j:slf4j-api'
+
+    annotationProcessor 'org.springframework.boot:spring-boot-configuration-processor'
+
+    testImplementation testFixtures(project(':modules:webclient'))
+    testImplementation 'org.assertj:assertj-core'
+    testImplementation 'org.springframework.boot:spring-boot-test'           // 설정 바인딩, 자동설정 검증
+    testImplementation 'org.springframework.boot:spring-boot-autoconfigure'
+    testImplementation 'org.springframework:spring-test'                  // 500 알림이 CoreExceptionHandler 와 연결되는지 (WebApplicationContextRunner)
+    testImplementation 'jakarta.servlet:jakarta.servlet-api'
+    testImplementation 'ch.qos.logback:logback-classic'    // 로그에 웹훅 URL 이 없는지 ListAppender 로 검증
+}

@@ -9,6 +9,8 @@ import ch.qos.logback.core.read.ListAppender;
 import com.corelib.common.error.CommonErrorCode;
 import com.corelib.common.error.ErrorCode;
 import com.corelib.common.response.ApiResponse;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,12 +18,18 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.TypeMismatchException;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.beans.factory.support.RootBeanDefinition;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.mock.http.MockHttpInputMessage;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
@@ -42,8 +50,37 @@ class CoreExceptionHandlerTest {
 		handlerLogger().detachAppender(logs);
 	}
 
+	@AfterEach
+	void resetRequest() {
+		RequestContextHolder.resetRequestAttributes();
+	}
+
 	private static Logger handlerLogger() {
 		return (Logger) LoggerFactory.getLogger(CoreExceptionHandler.class);
+	}
+
+	private static CoreExceptionHandler handlerWith(ServerErrorListener... listeners) {
+		DefaultListableBeanFactory beanFactory = new DefaultListableBeanFactory();
+		for (int i = 0; i < listeners.length; i++) {
+			beanFactory.registerSingleton("listener" + i, listeners[i]);
+		}
+		return new CoreExceptionHandler(beanFactory.getBeanProvider(ServerErrorListener.class));
+	}
+
+	private static void bindRequest(String method, String uri, String bestMatchingPattern) {
+		MockHttpServletRequest request = new MockHttpServletRequest(method, uri);
+		if (bestMatchingPattern != null) {
+			request.setAttribute("org.springframework.web.servlet.HandlerMapping.bestMatchingPattern", bestMatchingPattern);
+		}
+		RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+	}
+
+	static class FailingListener implements ServerErrorListener {
+
+		@Override
+		public void onServerError(ServerError error) {
+			throw new IllegalStateException("https://hooks.slack.com/services/T000/B000/secret");
+		}
 	}
 
 	@Test
@@ -157,5 +194,160 @@ class CoreExceptionHandlerTest {
 		ResponseEntity<ApiResponse<Void>> tooLarge = handler.handleUnexpected(new MaxUploadSizeExceededException(1024));
 		assertThat(tooLarge.getStatusCode().value()).isEqualTo(413);
 		assertThat(tooLarge.getBody().getCode()).isEqualTo("C413");
+	}
+
+	@Test
+	@DisplayName("5xx CoreException - 리스너 1회 호출, 경로는 원본 URI 대신 매핑 패턴")
+	void serverCoreExceptionNotifiesListener() {
+		List<ServerError> received = new ArrayList<>();
+		bindRequest("POST", "/api/orders/123", "/api/orders/{id}");
+		CoreException e = new CoreException(ErrorCode.of("PAY_502", "결제사 응답 오류입니다.", 502));
+		Instant before = Instant.now();
+
+		handlerWith(received::add).handleCore(e);
+
+		assertThat(received).singleElement().satisfies(error -> {
+			assertThat(error.errorCode()).isEqualTo("PAY_502");
+			assertThat(error.status()).isEqualTo(502);
+			assertThat(error.exception()).isSameAs(e);
+			assertThat(error.httpMethod()).isEqualTo("POST");
+			assertThat(error.pathPattern()).isEqualTo("/api/orders/{id}");
+			assertThat(error.occurredAt()).isBetween(before, Instant.now());
+		});
+	}
+
+	@Test
+	@DisplayName("처리되지 않은 예외(500) - 리스너 1회 호출, 코드 C500")
+	void unexpectedNotifiesListener() {
+		List<ServerError> received = new ArrayList<>();
+		bindRequest("GET", "/api/items", "/api/items");
+		IllegalStateException e = new IllegalStateException("db down");
+
+		handlerWith(received::add).handleUnexpected(e);
+
+		assertThat(received).singleElement().satisfies(error -> {
+			assertThat(error.errorCode()).isEqualTo("C500");
+			assertThat(error.status()).isEqualTo(500);
+			assertThat(error.exception()).isSameAs(e);
+			assertThat(error.httpMethod()).isEqualTo("GET");
+			assertThat(error.pathPattern()).isEqualTo("/api/items");
+		});
+	}
+
+	@Test
+	@DisplayName("4xx CoreException, Spring 요청 오류 - 리스너 호출 안 함")
+	void clientErrorsDoNotNotify() {
+		List<ServerError> received = new ArrayList<>();
+		CoreExceptionHandler notifying = handlerWith(received::add);
+
+		notifying.handleCore(new CoreException(CommonErrorCode.NOT_FOUND, "상품을 찾을 수 없습니다."));
+		notifying.handleUnexpected(new HttpMessageNotReadableException("JSON parse error", new MockHttpInputMessage(new byte[0])));
+		notifying.handleUnexpected(new NoResourceFoundException(HttpMethod.GET, "/nope.html"));
+		notifying.handleUnexpected(new MaxUploadSizeExceededException(1024));
+
+		assertThat(received).isEmpty();
+	}
+
+	@Test
+	@DisplayName("리스너가 예외를 던져도 응답 상태, 본문 동일 - 리스너 클래스명, 예외 단순명만 WARN, 다음 리스너는 계속 호출")
+	void listenerFailureDoesNotAffectResponse() {
+		List<ServerError> received = new ArrayList<>();
+		CoreExceptionHandler notifying = handlerWith(new FailingListener(), received::add);
+		CoreException e = new CoreException(CommonErrorCode.INTERNAL_SERVER, "내부 상세");
+
+		ResponseEntity<ApiResponse<Void>> expected = handler.handleCore(e);
+		logs.list.clear();
+		ResponseEntity<ApiResponse<Void>> actual = notifying.handleCore(e);
+
+		assertThat(actual.getStatusCode()).isEqualTo(expected.getStatusCode());
+		assertThat(actual.getBody()).usingRecursiveComparison().isEqualTo(expected.getBody());
+		assertThat(received).hasSize(1);
+		assertThat(logs.list).extracting(ILoggingEvent::getLevel).containsExactly(Level.ERROR, Level.WARN);
+		assertThat(logs.list.get(1)).satisfies(warn -> {
+			assertThat(warn.getFormattedMessage()).contains(FailingListener.class.getName(), "exception=IllegalStateException")
+												  .doesNotContain("hooks.slack.com", "java.lang.IllegalStateException");
+			assertThat(warn.getThrowableProxy()).isNull();
+		});
+	}
+
+	@Test
+	@DisplayName("리스너가 Error(LinkageError)를 던져도 응답 동일 - WARN 후 다음 리스너 계속 호출")
+	void listenerErrorDoesNotAffectResponse() {
+		List<ServerError> received = new ArrayList<>();
+		CoreExceptionHandler notifying = handlerWith(error -> {
+			throw new NoClassDefFoundError("com/example/Missing");
+		}, received::add);
+		CoreException e = new CoreException(CommonErrorCode.INTERNAL_SERVER, "내부 상세");
+
+		ResponseEntity<ApiResponse<Void>> response = notifying.handleCore(e);
+
+		assertThat(response.getStatusCode().value()).isEqualTo(500);
+		assertThat(response.getBody().getCode()).isEqualTo("C500");
+		assertThat(response.getBody().getMessage()).isEqualTo(CommonErrorCode.INTERNAL_SERVER.message());
+		assertThat(received).hasSize(1);
+		assertThat(logs.list).extracting(ILoggingEvent::getLevel).containsExactly(Level.ERROR, Level.WARN);
+		assertThat(logs.list.get(1).getFormattedMessage()).contains("exception=NoClassDefFoundError");
+	}
+
+	@Test
+	@DisplayName("리스너 빈 생성이 실패(provider 조회 예외)해도 C500 응답 - WARN 1줄, 원인 메시지 미노출")
+	void providerFailureDoesNotAffectResponse() {
+		DefaultListableBeanFactory beanFactory = new DefaultListableBeanFactory();
+		beanFactory.registerBeanDefinition("broken", new RootBeanDefinition(ServerErrorListener.class, () -> {
+			throw new IllegalStateException("https://hooks.slack.com/services/T000/B000/secret");
+		}));
+		CoreExceptionHandler notifying = new CoreExceptionHandler(beanFactory.getBeanProvider(ServerErrorListener.class));
+
+		ResponseEntity<ApiResponse<Void>> response = notifying.handleUnexpected(new IllegalStateException("db down"));
+
+		assertThat(response.getStatusCode().value()).isEqualTo(500);
+		assertThat(response.getBody().getCode()).isEqualTo("C500");
+		assertThat(logs.list).extracting(ILoggingEvent::getLevel).containsExactly(Level.ERROR, Level.WARN);
+		assertThat(logs.list.get(1).getFormattedMessage()).contains("ServerErrorListener 조회 실패").doesNotContain("hooks.slack.com");
+		assertThat(logs.list.get(1).getThrowableProxy()).isNull();
+	}
+
+	@Test
+	@DisplayName("컴포넌트 스캔(@RestControllerAdvice)으로 등록돼도 ObjectProvider 생성자를 골라 리스너 호출")
+	void scannedHandlerUsesListenerConstructor() {
+		List<ServerError> received = new ArrayList<>();
+		try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
+			context.registerBean(ServerErrorListener.class, () -> received::add);
+			context.register(CoreExceptionHandler.class);
+			context.refresh();
+
+			context.getBean(CoreExceptionHandler.class).handleUnexpected(new IllegalStateException("db down"));
+		}
+
+		assertThat(received).hasSize(1);
+	}
+
+	@Test
+	@DisplayName("요청 컨텍스트가 없으면 method, pattern 모두 \"-\", 매핑 패턴만 없으면 pattern 만 \"-\"")
+	void missingRequestInfo() {
+		List<ServerError> received = new ArrayList<>();
+		CoreExceptionHandler notifying = handlerWith(received::add);
+
+		notifying.handleUnexpected(new IllegalStateException("no request"));
+		bindRequest("DELETE", "/unmapped/123", null);
+		notifying.handleUnexpected(new IllegalStateException("no pattern"));
+
+		assertThat(received).extracting(ServerError::httpMethod).containsExactly("-", "DELETE");
+		assertThat(received).extracting(ServerError::pathPattern).containsExactly("-", "-");
+	}
+
+	@Test
+	@DisplayName("리스너 없음(no-arg 생성자, 빈 provider) - 응답, 로그 기존과 동일")
+	void withoutListeners() {
+		bindRequest("GET", "/api/items", "/api/items");
+
+		for (CoreExceptionHandler quiet : List.of(new CoreExceptionHandler(), handlerWith())) {
+			logs.list.clear();
+			ResponseEntity<ApiResponse<Void>> response = quiet.handleUnexpected(new IllegalStateException("db down"));
+
+			assertThat(response.getStatusCode().value()).isEqualTo(500);
+			assertThat(response.getBody().getCode()).isEqualTo("C500");
+			assertThat(logs.list).extracting(ILoggingEvent::getLevel).containsExactly(Level.ERROR);
+		}
 	}
 }
